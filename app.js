@@ -574,22 +574,34 @@ async function closeAllForexPositions(){
   toast(`Semua posisi ditutup! Total cair ${fmt(totEq)}`,'ok');
 }
 
+// Saldo TIDAK pernah ditimpa dengan nilai absolut. Yang dikirim hanya SELISIH dari saldo
+// yang terakhir dibaca (user._bm / user._bc) lewat server-side increment, supaya perubahan
+// dari bot WA yang terjadi bersamaan tidak hilang.
+const COIN_KEYS=['guts','btc','eth','sol'];
+const r4=v=>Number((Number(v)||0).toFixed(4));
 async function syncToFirebase(){
+  const u=user;
   const nowTs=Date.now();
   const payload={
-    money:user.money,
-    crypto:user.crypto,
-    forexPositions:user.forexPositions||[],
-    jid:user.jid,
+    forexPositions:u.forexPositions||[],
+    jid:u.jid,
     updatedAt:nowTs,
     webUpdatedAt:nowTs
   };
-  const r=await fetch(`${DB}/wa_users/${user.number}.json`,{
+  const dMoney=(Number(u.money)||0)-(Number(u._bm)||0);
+  if(dMoney!==0)payload.money={'.sv':{increment:dMoney}};
+  COIN_KEYS.forEach(c=>{
+    const d=r4(r4(u.crypto&&u.crypto[c])-r4(u._bc&&u._bc[c]));
+    if(d!==0)payload['crypto/'+c]={'.sv':{increment:d}};
+  });
+  const r=await fetch(`${DB}/wa_users/${u.number}.json`,{
     method:'PATCH',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify(payload)
   });
   if(!r.ok)throw new Error('Gagal menyinkronkan ke server');
+  u._bm=Number(u.money)||0;
+  u._bc={guts:r4(u.crypto.guts),btc:r4(u.crypto.btc),eth:r4(u.crypto.eth),sol:r4(u.crypto.sol)};
 }
 
 function renderHist(){
@@ -730,14 +742,17 @@ async function fetchUser(key){
   if(!ud)throw new Error('Data pengguna belum tersinkron');
   const c=ud.crypto||{};
   const isAdmin=Boolean(ud.isAdmin)||OWNER_NUMS.includes(String(kd.number));
+  const cr={guts:r4(c.guts),btc:r4(c.btc),eth:r4(c.eth),sol:r4(c.sol)};
   return{
+    _bm:Number(ud.money)||0,   // saldo dasar untuk hitung selisih (lihat syncToFirebase)
+    _bc:{...cr},
     number:kd.number,
     jid:ud.jid||`${kd.number}@s.whatsapp.net`,
     username:ud.username||kd.number,
     ppUrl:ud.ppUrl||'https://telegra.ph/file/24fa902ead26340f3df2c.png',
     isAdmin,
     money:Number(ud.money)||0,
-    crypto:{guts:Number(c.guts)||0,btc:Number(c.btc)||0,eth:Number(c.eth)||0,sol:Number(c.sol)||0},
+    crypto:{...cr},
     forexPositions:Array.isArray(ud.forexPositions)?ud.forexPositions:[],
     secretKey:key
   };
